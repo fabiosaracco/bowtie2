@@ -276,9 +276,7 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
         else:
             rgba = flux_cmap(flux_norm(_score(fval, two_tailed)))
             color = (rgba[0], rgba[1], rgba[2], unvalidated_flux_alpha)
-        # Two-tailed: black border only on validated arrows
-        border = arrow_border and not (two_tailed and show_flux_color
-                                       and fkey not in validated_flux_keys)
+        border = arrow_border
         r0 = radii.get(src, neutral_r) if show_block_size else neutral_r
         r1 = radii.get(tgt, neutral_r) if show_block_size else neutral_r
         absent = fval.get('obs', 0) == 0
@@ -376,11 +374,13 @@ def _add_colorbar_two_tailed(fig, ax, cmap, norm, label, fdr_th=None,
 
     Ticks are labelled as p-values; the left half is the left tail
     (under-represented), the right half the right tail (over-represented).
-    The FDR threshold is marked on both sides.
+    A black line at p = 1 separates the two tails. The label goes on top of
+    the bar. *fdr_th* is accepted for signature compatibility but not drawn
+    (the FDR threshold goes in the figure caption).
     """
     cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap),
                       ax=ax, shrink=shrink, pad=pad,
-                      orientation=orientation, label=label)
+                      orientation=orientation)
     L = int(np.floor(norm.vmax))
     ticks = np.arange(-L, L + 1)
     if len(ticks) > 9:                       # keep the bar readable
@@ -391,21 +391,14 @@ def _add_colorbar_two_tailed(fig, ax, cmap, norm, label, fdr_th=None,
     cb.set_ticks(ticks)
     cb.set_ticklabels(labels)
     horiz = orientation == 'horizontal'
-    if fdr_th is not None and fdr_th > 0:
-        s = -np.log10(fdr_th)
-        for v in (-s, s):
-            if horiz:
-                cb.ax.axvline(x=v, color='darkmagenta', linestyle='-', linewidth=1.5)
-            else:
-                cb.ax.axhline(y=v, color='darkmagenta', linestyle='-', linewidth=1.5)
-        if horiz:
-            cb.ax.text(s, 1.04, 'FDR effective th', color='darkmagenta',
-                       ha='center', va='bottom', fontsize=10,
-                       transform=cb.ax.get_xaxis_transform())
-        else:
-            cb.ax.text(1.05, s, 'FDR effective th', color='darkmagenta',
-                       ha='left', va='center', fontsize=10,
-                       transform=cb.ax.get_yaxis_transform())
+    # Separator between the two tails, at p = 1 (score 0)
+    if horiz:
+        cb.ax.axvline(x=0.0, color='black', linestyle='-', linewidth=1.5)
+        cb.ax.xaxis.set_label_position('top')
+        cb.ax.set_xlabel(label)
+    else:
+        cb.ax.axhline(y=0.0, color='black', linestyle='-', linewidth=1.5)
+        cb.set_label(label)
     if horiz:
         cb.ax.text(0.0, -1.9, '← under-represented (left tail)', ha='left',
                    va='top', fontsize=9, transform=cb.ax.transAxes)
