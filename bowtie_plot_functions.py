@@ -23,8 +23,62 @@ _CANONICAL_POS = {
 _BLOCK_CMAP = 'cool'
 _FLUX_CMAP  = 'cool'
 
+# Two-tailed mode: diverging colormap on the signed score ±(-log10 p)
+#   right tail (over-represented)  → red
+#   left tail  (under-represented) → blue
+#   p ≈ 1                          → white
+_TWO_TAILED_CMAP = 'RdBu_r'
+
 # Floor for LogNorm (avoids log(0) when a p-value is exactly 0)
 _PVAL_FLOOR = 1e-6
+
+_TAIL_SIGN = {'right': 1.0, 'left': -1.0, 'both': 0.0}
+
+
+def _flux_name(fkey):
+    """Normalise a flux key (``'A->B'`` or ``('A', 'B')``) to ``'A->B'``."""
+    return '->'.join(fkey) if isinstance(fkey, tuple) else fkey
+
+
+def _resolve_allowed_fluxes(allowed_fluxes):
+    """Return the set of allowed flux names.
+
+    ``None`` → ``ALLOWED_FLUXES`` from auxiliary_functions (the fluxes that
+    are possible by construction of the bowtie decomposition).
+    """
+    if allowed_fluxes is None:
+        try:
+            from auxiliary_functions import ALLOWED_FLUXES as allowed_fluxes
+        except ImportError as exc:
+            raise ImportError(
+                'allowed_fluxes not given and ALLOWED_FLUXES could not be '
+                'imported from auxiliary_functions; pass allowed_fluxes '
+                'explicitly.') from exc
+    return {_flux_name(k) for k in allowed_fluxes}
+
+
+def _score(val, two_tailed):
+    """Value fed to the colour norm.
+
+    One-tailed: the p-value itself (floored, for LogNorm).
+    Two-tailed: sign(tail) * (-log10 p), so that the left tail is negative,
+    the right tail positive and p = 1 maps to 0.
+    """
+    p = max(val['p_value'], _PVAL_FLOOR)
+    if not two_tailed:
+        return p
+    tail = val.get('tail')
+    if tail not in _TAIL_SIGN:
+        raise ValueError(
+            f"two_tailed=True needs a 'tail' entry in 'left'/'right'/'both', "
+            f"got {tail!r}")
+    return _TAIL_SIGN[tail] * -np.log10(p)
+
+
+def _signed_norm(log_norm):
+    """Symmetric linear norm on ±(-log10 vmin), from a p-value LogNorm."""
+    L = -np.log10(log_norm.vmin)
+    return mcolors.Normalize(vmin=-L, vmax=L)
 
 
 def _fdr(p_vals_list, alpha):
@@ -119,13 +173,24 @@ def _offset_endpoints(x0, y0, x1, y1, r0, r1):
     return x0 + r0 * ux, y0 + r0 * uy, x1 - r1 * ux, y1 - r1 * uy
 
 
-def _draw_self_loop(ax, x, y, r, color, lw, arrow_border=False):
-    """Small circular loop drawn above a block circle."""
+def _draw_self_loop(ax, x, y, r, color, lw, arrow_border=False, dashed=False):
+    """Small circular loop drawn above a block circle.
+
+    dashed=True draws a thin dashed loop (flux absent in the data but
+    validated as under-represented).
+    """
     lr = r * 0.55
     cx, cy = x, y + r + lr
     theta = np.linspace(0.0, 2 * np.pi, 120)
     lx = cx + lr * np.cos(theta)
     ly = cy + lr * np.sin(theta)
+    if dashed:
+        ax.plot(lx, ly, color=color, lw=1.6, ls=(0, (3, 2)), zorder=2)
+        ax.annotate('', xy=(lx[-1], ly[-1] - 0.01), xytext=(lx[-2], ly[-2]),
+                    arrowprops=dict(arrowstyle='-|>', color=color, lw=1.6,
+                                    mutation_scale=14),
+                    zorder=3)
+        return
     loop_line, = ax.plot(lx, ly, color=color, lw=lw, zorder=2, solid_capstyle='round')
     if arrow_border:
         loop_line.set_path_effects([pe.withStroke(linewidth=lw + 2.0, foreground='black')])
@@ -158,7 +223,8 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
                 unvalidated_color='0.70',
                 unvalidated_flux_alpha=0.20,
                 validated_block_keys=None,
-                arrow_border=False):
+                arrow_border=False,
+                two_tailed=False):
     """Draw one complete bowtie panel onto *ax*.
 
     Parameters
@@ -184,6 +250,12 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
     unvalidated_flux_alpha : float           – alpha for non-validated observed fluxes
     validated_block_keys : set | None        – block keys to colour; None = colour all
     arrow_border         : bool              – if True, draw a thin black stroke around validated arrows
+    two_tailed           : bool              – colour by sign(tail)*(-log10 p) with a diverging
+                                               norm (entries need a 'tail' key)
+
+    Fluxes with obs == 0 that are in *obs_flux_dict* (only validated ones are
+    passed, i.e. significantly under-represented absent fluxes) are drawn as
+    thin dashed arrows.
     """
     # ── arrows (drawn first, behind circles) ─────────────────────────────────
     for fkey, fval in obs_flux_dict.items():
@@ -197,16 +269,32 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
         if not show_flux_color:
             color = neutral_arrow_color
         elif fkey in validated_flux_keys:
-            color = flux_cmap(flux_norm(max(fval['p_value'], _PVAL_FLOOR)))
+            color = flux_cmap(flux_norm(_score(fval, two_tailed)))
+        elif two_tailed:
+            # p ≈ 1 is white on the diverging scale: use neutral gray instead
+            color = mcolors.to_rgba(unvalidated_color, unvalidated_flux_alpha)
         else:
-            rgba = flux_cmap(flux_norm(max(fval['p_value'], _PVAL_FLOOR)))
+            rgba = flux_cmap(flux_norm(_score(fval, two_tailed)))
             color = (rgba[0], rgba[1], rgba[2], unvalidated_flux_alpha)
+        # Two-tailed: black border only on validated arrows
+        border = arrow_border and not (two_tailed and show_flux_color
+                                       and fkey not in validated_flux_keys)
         r0 = radii.get(src, neutral_r) if show_block_size else neutral_r
         r1 = radii.get(tgt, neutral_r) if show_block_size else neutral_r
+        absent = fval.get('obs', 0) == 0
 
         if src == tgt:
             _draw_self_loop(ax, pos[src][0], pos[src][1], r0, color, lw,
-                            arrow_border=arrow_border)
+                            arrow_border=border, dashed=absent)
+        elif absent:
+            x0, y0, x1, y1 = _offset_endpoints(
+                pos[src][0], pos[src][1], pos[tgt][0], pos[tgt][1], r0, r1)
+            ax.annotate('', xy=(x1, y1), xytext=(x0, y0),
+                        arrowprops=dict(arrowstyle='-|>', color=color, lw=1.6,
+                                        linestyle=(0, (4, 2)),
+                                        mutation_scale=16,
+                                        connectionstyle='arc3,rad=0.08'),
+                        zorder=2)
         else:
             # Non-validated arrows go behind validated ones
             arrow_zorder = 1 if (show_flux_color and fkey not in validated_flux_keys) else 2
@@ -223,7 +311,7 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
                                   mutation_scale=10,
                                   connectionstyle='arc3,rad=0.08'),
                               zorder=arrow_zorder)
-            if arrow_border:
+            if border:
                 arrow_patch = getattr(ann, 'arrow_patch', None)
                 if arrow_patch is not None:
                     arrow_patch.set_path_effects(
@@ -235,7 +323,7 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
         r     = radii[b] if show_block_size else neutral_r
         is_validated = (validated_block_keys is None or b in validated_block_keys)
         if show_block_color:
-            color = block_cmap(block_norm(max(bval['p_value'], _PVAL_FLOOR)))
+            color = block_cmap(block_norm(_score(bval, two_tailed)))
             block_alpha = 1.0 if is_validated else 0.5
         else:
             color = neutral_block_color
@@ -282,10 +370,54 @@ def _add_colorbar(fig, ax, cmap, norm, label, fdr_th=None, shrink=0.65, pad=0.02
     return cb
 
 
+def _add_colorbar_two_tailed(fig, ax, cmap, norm, label, fdr_th=None,
+                             shrink=0.65, pad=0.02, orientation='horizontal'):
+    """Diverging colorbar for the signed score ±(-log10 p).
+
+    Ticks are labelled as p-values; the left half is the left tail
+    (under-represented), the right half the right tail (over-represented).
+    The FDR threshold is marked on both sides.
+    """
+    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap),
+                      ax=ax, shrink=shrink, pad=pad,
+                      orientation=orientation, label=label)
+    L = int(np.floor(norm.vmax))
+    ticks = np.arange(-L, L + 1)
+    if len(ticks) > 9:                       # keep the bar readable
+        step = int(np.ceil(len(ticks) / 9))
+        ticks = np.array([t for t in ticks if t % step == 0])
+    labels = ['1' if t == 0 else '0.1' if abs(t) == 1 else f'1e-{abs(t)}'
+              for t in ticks]
+    cb.set_ticks(ticks)
+    cb.set_ticklabels(labels)
+    horiz = orientation == 'horizontal'
+    if fdr_th is not None and fdr_th > 0:
+        s = -np.log10(fdr_th)
+        for v in (-s, s):
+            if horiz:
+                cb.ax.axvline(x=v, color='darkmagenta', linestyle='-', linewidth=1.5)
+            else:
+                cb.ax.axhline(y=v, color='darkmagenta', linestyle='-', linewidth=1.5)
+        if horiz:
+            cb.ax.text(s, 1.04, 'FDR effective th', color='darkmagenta',
+                       ha='center', va='bottom', fontsize=10,
+                       transform=cb.ax.get_xaxis_transform())
+        else:
+            cb.ax.text(1.05, s, 'FDR effective th', color='darkmagenta',
+                       ha='left', va='center', fontsize=10,
+                       transform=cb.ax.get_yaxis_transform())
+    if horiz:
+        cb.ax.text(0.0, -1.9, '← under-represented (left tail)', ha='left',
+                   va='top', fontsize=9, transform=cb.ax.transAxes)
+        cb.ax.text(1.0, -1.9, 'over-represented (right tail) →', ha='right',
+                   va='top', fontsize=9, transform=cb.ax.transAxes)
+    return cb
+
+
 # ── Public API ────────────────────────────────────────────────────────────────
 
 def plot_bowtie_blocks(block_dict, flux_dict=None, alpha=0.05, figsize=(7, 6), ax=None,
-                       vmin=None, show_colorbar=True):
+                       vmin=None, show_colorbar=True, two_tailed=False):
     """Draw a bowtie diagram coloured by block-level statistical validation.
 
     Parameters
@@ -307,6 +439,11 @@ def plot_bowtie_blocks(block_dict, flux_dict=None, alpha=0.05, figsize=(7, 6), a
         computed automatically from the data. The maximum is always 1.
     show_colorbar : bool
         If ``False``, the colorbar is not drawn. Default ``True``.
+    two_tailed : bool
+        If ``True``, ``p_value`` is taken as a two-tailed p-value and every
+        entry must carry ``'tail'`` (``'left'``/``'right'``/``'both'``).
+        Blocks are coloured on a diverging scale: red = right tail
+        (over-represented), blue = left tail (under-represented).
 
     Returns
     -------
@@ -329,7 +466,11 @@ def plot_bowtie_blocks(block_dict, flux_dict=None, alpha=0.05, figsize=(7, 6), a
     bnorm = _log_norm([block_dict], validated_keys=validated_keys, fdr_th=fdr_th)
     if vmin is not None:
         bnorm = mcolors.LogNorm(vmin=vmin, vmax=1.0)
-    bcmap = plt.get_cmap(_BLOCK_CMAP)
+    if two_tailed:
+        bnorm = _signed_norm(bnorm)
+        bcmap = plt.get_cmap(_TWO_TAILED_CMAP)
+    else:
+        bcmap = plt.get_cmap(_BLOCK_CMAP)
 
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
@@ -344,18 +485,23 @@ def plot_bowtie_blocks(block_dict, flux_dict=None, alpha=0.05, figsize=(7, 6), a
                 neutral_block_color='0.82',
                 neutral_arrow_color='grey',
                 validated_block_keys=validated_keys,
-                arrow_border=False)
-    ax.set_title(f'Blocks  (size ∝ log n, colour = p-value, FDR α={alpha})', fontsize=10)
+                arrow_border=False,
+                two_tailed=two_tailed)
+    tails = 'two-tailed' if two_tailed else 'one-tailed'
+    ax.set_title(f'Blocks  (size ∝ log n, colour = p-value {tails}, FDR α={alpha})',
+                 fontsize=10)
     if show_colorbar:
-        _add_colorbar(fig, ax, bcmap, bnorm, 'p-value (blocks)',
-                      fdr_th=fdr_th if fdr_th > 0 else None)
+        add_cb = _add_colorbar_two_tailed if two_tailed else _add_colorbar
+        add_cb(fig, ax, bcmap, bnorm, 'p-value (blocks)',
+               fdr_th=fdr_th if fdr_th > 0 else None)
     fig.tight_layout()
     return fig
 
 
 def plot_bowtie_fluxes(flux_dict, alpha=0.05, figsize=(7, 6), ax=None,
                        vmin=None, show_colorbar=True,
-                       unvalidated_flux_alpha=0.20):
+                       unvalidated_flux_alpha=0.20,
+                       two_tailed=False, allowed_fluxes=None):
     """Draw a bowtie diagram coloured by flux-level statistical validation.
 
     Parameters
@@ -378,18 +524,35 @@ def plot_bowtie_fluxes(flux_dict, alpha=0.05, figsize=(7, 6), ax=None,
     unvalidated_flux_alpha : float
         Opacity of non-validated fluxes (0 = fully transparent, 1 = opaque).
         Lower values make them easier to distinguish from validated fluxes.
+    two_tailed : bool
+        If ``True``, ``p_value`` is taken as a two-tailed p-value and every
+        tested entry must carry ``'tail'`` (``'left'``/``'right'``/``'both'``).
+        Arrows are coloured on a diverging scale: red = right tail
+        (over-represented), blue = left tail (under-represented).
+    allowed_fluxes : iterable of str, optional
+        Fluxes that are possible by construction of the bowtie. The FDR
+        correction is computed over exactly these (including those with
+        obs = 0); impossible fluxes (e.g. ``OUT->IN``) are never tested nor
+        drawn. ``None`` → ``ALLOWED_FLUXES`` from auxiliary_functions.
+
+    Drawn fluxes: all allowed fluxes with obs > 0, plus the allowed fluxes
+    with obs = 0 that pass the FDR (absent but significantly expected), shown
+    as thin dashed arrows.
 
     Returns
     -------
     fig : matplotlib.figure.Figure
     """
-    obs_flux = {k: v for k, v in flux_dict.items() if v['obs'] > 0}
+    allowed = _resolve_allowed_fluxes(allowed_fluxes)
+    tested = {k: v for k, v in flux_dict.items() if _flux_name(k) in allowed}
 
-    # ── FDR threshold (computed over observed fluxes only)
-    p_vals_list = [v['p_value'] for v in obs_flux.values()]
+    # ── FDR threshold (computed over all allowed fluxes, obs = 0 included)
+    p_vals_list = [v['p_value'] for v in tested.values()]
     fdr_th = _fdr(p_vals_list, alpha) if p_vals_list else 0.0
-    validated_keys = {k for k, v in obs_flux.items()
+    validated_keys = {k for k, v in tested.items()
                       if fdr_th > 0 and v['p_value'] <= fdr_th}
+    obs_flux = {k: v for k, v in tested.items()
+                if v['obs'] > 0 or k in validated_keys}
 
     # ── Extract blocks from flux keys; dummy block_dict for positioning only
     all_blocks = set()
@@ -404,14 +567,18 @@ def plot_bowtie_fluxes(flux_dict, alpha=0.05, figsize=(7, 6), ax=None,
     # ── Layout
     neutral_r = 0.55
     pos   = _positions(list(all_blocks))
-    lwmap = _linewidths(obs_flux)
+    lwmap = _linewidths({k: v for k, v in obs_flux.items() if v['obs'] > 0})
     rmap  = {b: neutral_r for b in all_blocks}
 
     # ── Norm (from validated flux p-values only; fallback to fdr_th if all are 0)
     fnorm = _log_norm([obs_flux], validated_keys=validated_keys, fdr_th=fdr_th)
     if vmin is not None:
         fnorm = mcolors.LogNorm(vmin=vmin, vmax=1.0)
-    fcmap = plt.get_cmap(_FLUX_CMAP)
+    if two_tailed:
+        fnorm = _signed_norm(fnorm)
+        fcmap = plt.get_cmap(_TWO_TAILED_CMAP)
+    else:
+        fcmap = plt.get_cmap(_FLUX_CMAP)
 
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
@@ -427,10 +594,14 @@ def plot_bowtie_fluxes(flux_dict, alpha=0.05, figsize=(7, 6), ax=None,
                 neutral_block_color='white',
                 unvalidated_flux_alpha=unvalidated_flux_alpha,
                 validated_block_keys=None,
-                arrow_border=True)
-    ax.set_title(f'Fluxes  (width ∝ log flux, FDR α={alpha})', fontsize=10)
+                arrow_border=True,
+                two_tailed=two_tailed)
+    tails = 'two-tailed' if two_tailed else 'one-tailed'
+    ax.set_title(f'Fluxes  (width ∝ log flux, {tails}, FDR α={alpha} '
+                 f'on {len(tested)} allowed)', fontsize=10)
     if show_colorbar:
-        _add_colorbar(fig, ax, fcmap, fnorm, 'p-value (fluxes)',
-                      fdr_th=fdr_th if fdr_th > 0 else None)
+        add_cb = _add_colorbar_two_tailed if two_tailed else _add_colorbar
+        add_cb(fig, ax, fcmap, fnorm, 'p-value (fluxes)',
+               fdr_th=fdr_th if fdr_th > 0 else None)
     fig.tight_layout()
     return fig
