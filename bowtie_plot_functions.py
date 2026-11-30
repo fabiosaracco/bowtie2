@@ -174,7 +174,7 @@ def _offset_endpoints(x0, y0, x1, y1, r0, r1):
 
 
 def _draw_self_loop(ax, x, y, r, color, lw, arrow_border=False, dashed=False,
-                    border_color='black'):
+                    border_color='black', border_lw=2.0):
     """Small circular loop drawn above a block circle.
 
     dashed=True draws a thin dashed loop (flux absent in the data but
@@ -192,9 +192,15 @@ def _draw_self_loop(ax, x, y, r, color, lw, arrow_border=False, dashed=False,
                                     mutation_scale=14),
                     zorder=3)
         return
+    if arrow_border:
+        # The border of a line is a wider line drawn underneath: with a
+        # translucent colour it would show through the whole loop. Use the
+        # equivalent opaque colour (blended on white) instead.
+        r_, g_, b_, a_ = mcolors.to_rgba(color)
+        color = (1 - a_ + a_ * r_, 1 - a_ + a_ * g_, 1 - a_ + a_ * b_, 1.0)
     loop_line, = ax.plot(lx, ly, color=color, lw=lw, zorder=2, solid_capstyle='round')
     if arrow_border:
-        loop_line.set_path_effects([pe.withStroke(linewidth=lw + 2.0, foreground=border_color)])
+        loop_line.set_path_effects([pe.withStroke(linewidth=lw + border_lw, foreground=border_color)])
     tail_w = max(0.12, lw / 10.0)
     head_w = max(0.40, tail_w * 3.0)
     head_l = max(0.30, head_w * 0.65)
@@ -208,7 +214,7 @@ def _draw_self_loop(ax, x, y, r, color, lw, arrow_border=False, dashed=False,
         arrow_patch = getattr(ann, 'arrow_patch', None)
         if arrow_patch is not None:
             arrow_patch.set_path_effects(
-                [pe.withStroke(linewidth=2.0, foreground=border_color)])
+                [pe.withStroke(linewidth=border_lw, foreground=border_color)])
 
 
 # ── Core scene renderer ───────────────────────────────────────────────────────
@@ -224,6 +230,7 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
                 unvalidated_color='0.70',
                 unvalidated_flux_alpha=0.20,
                 unvalidated_border_alpha=0.5,
+                unvalidated_border_lw=1.0,
                 validated_block_keys=None,
                 arrow_border=False,
                 two_tailed=False):
@@ -251,6 +258,7 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
     unvalidated_color    : str               – arrow colour for non-validated observed fluxes
     unvalidated_flux_alpha : float           – alpha for non-validated observed fluxes
     unvalidated_border_alpha : float         – alpha of the black border of non-validated fluxes
+    unvalidated_border_lw : float            – border width of non-validated fluxes (validated: 2.0)
     validated_block_keys : set | None        – block keys to colour; None = colour all
     arrow_border         : bool              – if True, draw a thin black stroke around validated arrows
     two_tailed           : bool              – colour by sign(tail)*(-log10 p) with a diverging
@@ -282,8 +290,10 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
         border = arrow_border
         if show_flux_color and fkey not in validated_flux_keys:
             border_color = (0.0, 0.0, 0.0, unvalidated_border_alpha)
+            border_lw = unvalidated_border_lw
         else:
             border_color = 'black'
+            border_lw = 2.0
         r0 = radii.get(src, neutral_r) if show_block_size else neutral_r
         r1 = radii.get(tgt, neutral_r) if show_block_size else neutral_r
         absent = fval.get('obs', 0) == 0
@@ -291,7 +301,7 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
         if src == tgt:
             _draw_self_loop(ax, pos[src][0], pos[src][1], r0, color, lw,
                             arrow_border=border, dashed=absent,
-                            border_color=border_color)
+                            border_color=border_color, border_lw=border_lw)
         elif absent:
             x0, y0, x1, y1 = _offset_endpoints(
                 pos[src][0], pos[src][1], pos[tgt][0], pos[tgt][1], r0, r1)
@@ -321,7 +331,7 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
                 arrow_patch = getattr(ann, 'arrow_patch', None)
                 if arrow_patch is not None:
                     arrow_patch.set_path_effects(
-                        [pe.withStroke(linewidth=2.0, foreground=border_color)])
+                        [pe.withStroke(linewidth=border_lw, foreground=border_color)])
 
     # ── block circles (drawn after arrows so they sit on top) ─────────────────
     for b, bval in block_dict.items():
