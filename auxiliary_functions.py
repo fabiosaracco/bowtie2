@@ -14,6 +14,15 @@ else:
 sys.path.insert(0, HOME)
 DATA_FOLDER=HOME+'dati_elezioni/'
 
+ALLOWED_FLUXES = ['IN->IN', 'IN->INTENDRILS', 'IN->OUT', 'IN->SCC', 'IN->TUBES',
+                  'INTENDRILS->INTENDRILS', 'OTHERS->OTHERS', 'OTHERS->INTENDRILS', 'OUT->OUT', 'OUTTENDRILS->OUTTENDRILS',
+                  'OUTTENDRILS->INTENDRILS','OUTTENDRILS->OTHERS','OUTTENDRILS->OUT','OUTTENDRILS->TUBES',
+                  'SCC->SCC', 'SCC->OUT','TUBES->TUBES', 'TUBES->OUT', 'TUBES->INTENDRILS']
+assert len(ALLOWED_FLUXES) == len(set(ALLOWED_FLUXES))==19, "ALLOWED_FLUXES contains duplicates"
+
+
+
+
 def el2ks(el):
     all_nodes=np.concatenate((el['source_id'], el['target_id']))
     all_nodes=np.unique(all_nodes)
@@ -86,3 +95,54 @@ def load_dico_edges(dataset, dico_class):
         raise ValueError(f'dico class {dico_class} not found in {dataset}')
 
     return np.array(_tmp[dico_class], dtype=el.dtype)
+
+def p_value_right_tail(count_sample, obs, l_sample):
+    """
+    Compute the empirical p-value based on the count sample and observed value.
+
+    Parameters:
+    count_sample (array-like): The sample of counts from the null distribution.
+    obs (float): The observed value to compare against the null distribution.
+    l_sample (int): The number of samples in count_sample.
+
+    Returns:
+    float: The empirical p-value.
+    """
+    if len(count_sample) == 0:
+        return 1.0
+    else:
+        return (np.sum(np.array(count_sample) >= obs) + 1) / (l_sample + 1)
+
+def p_value_two_tailed(count_sample, obs, l_sample):
+    """
+    Compute the empirical two-tailed p-value based on the count sample and observed value.
+
+    Parameters:
+    count_sample (array-like): The sample of counts from the null distribution.
+    obs (float): The observed value to compare against the null distribution.
+    l_sample (int): The number of samples in count_sample.
+
+    Returns:
+    float: The empirical two-tailed p-value, 2*min(p_left, p_right), capped at 1.
+    """
+    if len(count_sample) == 0:
+        return 1.0
+    count_sample = np.asarray(count_sample)
+    p_right = (np.sum(count_sample >= obs) + 1) / (l_sample + 1)
+    p_left = (np.sum(count_sample <= obs) + 1) / (l_sample + 1)
+    if p_left<p_right:
+        tail="left"
+    elif p_left>p_right:
+        tail="right"
+    else:
+        tail="both"
+    return min(1.0, 2 * min(p_left, p_right)), tail
+
+def ta_da():
+    if platform.system() == 'Darwin':
+        os.system("afplay ta-da.mp3")
+    elif platform.system() == 'Linux':
+        os.system("aplay ta-da.mp3")
+    else:
+        raise RuntimeError(f"Unsupported OS: {platform.system()}")
+    return 0
