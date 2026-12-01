@@ -21,6 +21,9 @@ _CANONICAL_POS = {
     'OTHERS':      ( 0.0,  4.5),
 }
 
+# Short names drawn inside the circles (keys/titles keep the full names)
+_BLOCK_SHORT = {'INTENDRILS': 'INTEN/S', 'OUTTENDRILS': 'OUTTEN/S'}
+
 # Default colormaps:
 #   blocks → RdYlGn : p=0 (significant) = red, p=1 = green
 #   fluxes → RdPu_r : p=0 (significant) = dark purple, p=1 = light
@@ -384,6 +387,14 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
                         [pe.withStroke(linewidth=border_lw, foreground=border_color)])
 
     # ── block circles (drawn after arrows so they sit on top) ─────────────────
+    # Equal circles → one common label size, set by the widest name, so the
+    # labels look uniform instead of 'IN' huge and 'OUTTEN/S' tiny.
+    common_size = None
+    if fit_block_labels and not show_block_size:
+        bold = FontProperties(weight='bold')
+        widest = max(TextPath((0, 0), _BLOCK_SHORT.get(b, b), size=1.0, prop=bold).get_extents().width
+                     for b in block_dict)
+        common_size = 1.85 * neutral_r / widest
     for b, bval in block_dict.items():
         x, y  = pos[b]
         r     = radii[b] if show_block_size else neutral_r
@@ -397,10 +408,14 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
         ax.add_patch(plt.Circle((x, y), r, color=color, alpha=block_alpha, ec='black', lw=0.9, zorder=4))
         if fit_block_labels:
             n_label = f'n={bval["obs"]}' if bval.get('obs', 0) > 0 else None
-            _draw_circle_label(ax, x, y, r, b, n_label)
+            if common_size is None:
+                _draw_circle_label(ax, x, y, r, _BLOCK_SHORT.get(b, b), n_label)
+            else:
+                _draw_circle_label(ax, x, y, r, _BLOCK_SHORT.get(b, b), n_label,
+                                   min_size=common_size, max_size=common_size)
             continue
         fs = max(6, int(10 * r))
-        ax.text(x, y + r * 0.18, b,
+        ax.text(x, y + r * 0.18, _BLOCK_SHORT.get(b, b),
                 ha='center', va='center', fontsize=fs, fontweight='bold', zorder=5,
                 path_effects=[pe.withStroke(linewidth=2, foreground='white')])
         if bval.get('obs', 0) > 0:
@@ -631,7 +646,7 @@ def plot_bowtie_fluxes(flux_dict, alpha=0.05, figsize=(7, 6), ax=None,
     dummy_block_dict = {b: {'obs': 0, 'p_value': 1.0} for b in all_blocks}
 
     # ── Layout
-    neutral_r = 0.55
+    neutral_r = 0.85
     pos   = _positions(list(all_blocks))
     lwmap = _linewidths({k: v for k, v in obs_flux.items() if v['obs'] > 0})
     rmap  = {b: neutral_r for b in all_blocks}
@@ -661,7 +676,8 @@ def plot_bowtie_fluxes(flux_dict, alpha=0.05, figsize=(7, 6), ax=None,
                 unvalidated_flux_alpha=unvalidated_flux_alpha,
                 validated_block_keys=None,
                 arrow_border=True,
-                two_tailed=two_tailed)
+                two_tailed=two_tailed,
+                fit_block_labels=True)
     tails = 'two-tailed' if two_tailed else 'one-tailed'
     ax.set_title(f'Fluxes  (width ∝ log flux, {tails}, FDR α={alpha} '
                  f'on {len(tested)} allowed)', fontsize=10)
