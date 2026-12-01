@@ -4,6 +4,10 @@ import numpy as np
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 import matplotlib.patheffects as pe
+from matplotlib.font_manager import FontProperties
+from matplotlib.patches import PathPatch
+from matplotlib.textpath import TextPath
+from matplotlib.transforms import Affine2D
 
 
 # ── Canonical (x, y) positions for the 7 standard bowtie blocks ──────────────
@@ -27,7 +31,8 @@ _FLUX_CMAP  = 'cool'
 #   right tail (over-represented)  → red
 #   left tail  (under-represented) → blue
 #   p ≈ 1                          → white
-_TWO_TAILED_CMAP = 'RdBu_r'
+#_TWO_TAILED_CMAP = 'RdBu_r'
+_TWO_TAILED_CMAP = 'cold_white_hot_r'
 
 # Floor for LogNorm (avoids log(0) when a p-value is exactly 0)
 _PVAL_FLOOR = 1e-6
@@ -217,6 +222,48 @@ def _draw_self_loop(ax, x, y, r, color, lw, arrow_border=False, dashed=False,
                 [pe.withStroke(linewidth=border_lw, foreground=border_color)])
 
 
+def _text_patch(ax, s, size, x_c, y_top, bold, color, halo):
+    """Draw *s* as a PathPatch of em-size *size* (data units), horizontally
+    centred on *x_c*, with the top of its ink box at *y_top*.
+    Returns the ink height (data units)."""
+    prop = FontProperties(weight='bold' if bold else 'normal')
+    tp = TextPath((0, 0), s, size=size, prop=prop)
+    ext = tp.get_extents()
+    tr = Affine2D().translate(x_c - (ext.x0 + ext.width / 2), y_top - ext.y1)
+    patch = PathPatch(tr.transform_path(tp), facecolor=color, lw=0, zorder=5)
+    if halo:
+        patch.set_path_effects([pe.withStroke(linewidth=2.5, foreground='white')])
+    ax.add_patch(patch)
+    return ext.height
+
+
+def _draw_circle_label(ax, x, y, r, label, n_label=None,
+                       width_frac=1.6, min_size=0.32, max_size=0.55,
+                       n_min_size=0.27):
+    """Block name (bold) + optional 'n=...' line, sized to fit the circle and
+    centred on it as a group. Sizes are em-sizes in data units, so the text
+    scales with the figure like the circles. The name size is the largest that
+    fits, clipped to [min_size, max_size] so short names don't balloon and
+    small circles stay readable (they may then overflow, on a white halo)."""
+    bold = FontProperties(weight='bold')
+    ext_l = TextPath((0, 0), label, size=1.0, prop=bold).get_extents()
+    h_frac = 0.55 if n_label else 0.75          # share of the diameter for the name
+    s_l = min(width_frac * r / ext_l.width, h_frac * 2 * r / ext_l.height / 1.6)
+    s_l = float(np.clip(s_l, min_size, max_size))
+    h_l = ext_l.height * s_l
+    if n_label:
+        ext_n = TextPath((0, 0), n_label, size=1.0).get_extents()
+        s_n = min(0.8 * s_l, width_frac * r / ext_n.width)
+        s_n = max(s_n, n_min_size)
+        h_n = ext_n.height * s_n
+        gap = 0.25 * h_l
+        top = y + (h_l + gap + h_n) / 2
+        _text_patch(ax, label, s_l, x, top, True, 'black', True)
+        _text_patch(ax, n_label, s_n, x, top - h_l - gap, False, '0.15', True)
+    else:
+        _text_patch(ax, label, s_l, x, y + h_l / 2, True, 'black', True)
+
+
 # ── Core scene renderer ───────────────────────────────────────────────────────
 
 def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
@@ -233,7 +280,8 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
                 unvalidated_border_lw=1.0,
                 validated_block_keys=None,
                 arrow_border=False,
-                two_tailed=False):
+                two_tailed=False,
+                fit_block_labels=False):
     """Draw one complete bowtie panel onto *ax*.
 
     Parameters
@@ -263,6 +311,8 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
     arrow_border         : bool              – if True, draw a thin black stroke around validated arrows
     two_tailed           : bool              – colour by sign(tail)*(-log10 p) with a diverging
                                                norm (entries need a 'tail' key)
+    fit_block_labels     : bool              – block name + n sized to fit the circle (data units)
+                                               and centred on it; False = old fixed-size text
 
     Fluxes with obs == 0 that are in *obs_flux_dict* (only validated ones are
     passed, i.e. significantly under-represented absent fluxes) are drawn as
@@ -345,6 +395,10 @@ def _draw_scene(ax, block_dict, obs_flux_dict, validated_flux_keys,
             color = neutral_block_color
             block_alpha = 1.0
         ax.add_patch(plt.Circle((x, y), r, color=color, alpha=block_alpha, ec='black', lw=0.9, zorder=4))
+        if fit_block_labels:
+            n_label = f'n={bval["obs"]}' if bval.get('obs', 0) > 0 else None
+            _draw_circle_label(ax, x, y, r, b, n_label)
+            continue
         fs = max(6, int(10 * r))
         ax.text(x, y + r * 0.18, b,
                 ha='center', va='center', fontsize=fs, fontweight='bold', zorder=5,
@@ -497,7 +551,8 @@ def plot_bowtie_blocks(block_dict, flux_dict=None, alpha=0.05, figsize=(7, 6), a
                 neutral_arrow_color='grey',
                 validated_block_keys=validated_keys,
                 arrow_border=False,
-                two_tailed=two_tailed)
+                two_tailed=two_tailed,
+                fit_block_labels=True)
     tails = 'two-tailed' if two_tailed else 'one-tailed'
     ax.set_title(f'Blocks  (size ∝ log n, colour = p-value {tails}, FDR α={alpha})',
                  fontsize=10)
