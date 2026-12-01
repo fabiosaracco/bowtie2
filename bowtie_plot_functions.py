@@ -35,7 +35,8 @@ _FLUX_CMAP  = 'cool'
 #   left tail  (under-represented) → blue
 #   p ≈ 1                          → white
 #_TWO_TAILED_CMAP = 'RdBu_r'
-_TWO_TAILED_CMAP = 'cold_white_hot_r'
+_TWO_TAILED_CMAP = 'coolwarm'
+#_TWO_TAILED_CMAP = 'RdYlBu_r'
 
 # Floor for LogNorm (avoids log(0) when a p-value is exactly 0)
 _PVAL_FLOOR = 1e-6
