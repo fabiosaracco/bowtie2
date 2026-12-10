@@ -483,15 +483,15 @@ def _add_colorbar_two_tailed(fig, ax, cmap, norm, label, fdr_th=None,
     if horiz:
         cb.ax.axvline(x=0.0, color='black', linestyle='-', linewidth=1.5)
         cb.ax.xaxis.set_label_position('top')
-        cb.ax.set_xlabel(label)
+        cb.ax.set_xlabel(label, fontsize=12)
     else:
         cb.ax.axhline(y=0.0, color='black', linestyle='-', linewidth=1.5)
-        cb.set_label(label)
+        cb.set_label(label, fontsize=12)
     if horiz:
         cb.ax.text(0.0, -1.9, '← under-represented (left tail)', ha='left',
-                   va='top', fontsize=9, transform=cb.ax.transAxes)
+                   va='top', fontsize=12, transform=cb.ax.transAxes)
         cb.ax.text(1.0, -1.9, 'over-represented (right tail) →', ha='right',
-                   va='top', fontsize=9, transform=cb.ax.transAxes)
+                   va='top', fontsize=12, transform=cb.ax.transAxes)
     return cb
 
 
