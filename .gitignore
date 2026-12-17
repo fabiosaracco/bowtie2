@@ -8,7 +8,9 @@ __pycache__/
 pvalues/
 guarino_files/
 BiDCM/
-BiDCM2/
+OLD_BiDCM/
+OLD_BiDCM2/
+BiDCMX/
 plots/
 dati_per_fabio.zip
 checkpoints/
