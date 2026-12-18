@@ -22,11 +22,14 @@ from matplotlib.ticker import ScalarFormatter
 
 from auxiliary_functions import ALLOWED_FLUXES
 
-def milky_way_plot(x_points, y_points, red_x_points, red_y_points, x_label=None, y_label=None):
+def milky_way_plot(x_points, y_points, red_x_points, red_y_points, x_label=None, y_label=None, ax=None, guarino_style=False):
 
     extremes=max([max(x_points+y_points), -min(x_points+y_points)])
 
-    fig, ax = plt.subplots(figsize=(7, 7))
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(7, 7))
+    else:
+        fig = ax.figure
     # --- gray dashed lines ---
     ax.vlines(0, -extremes*1.5, extremes*1.5, colors='gray', linestyles='-', linewidth=1., alpha=0.75)
     ax.hlines(0, -extremes*1.5, extremes*1.5, colors='gray', linestyles='-', linewidth=1., alpha=0.75)
@@ -43,11 +46,15 @@ def milky_way_plot(x_points, y_points, red_x_points, red_y_points, x_label=None,
     ax.vlines(-10**2, -extremes*1.5, extremes*1.5, colors='gray', linestyles='-', linewidth=1., alpha=0.25)
     ax.hlines(-10**2, -extremes*1.5, extremes*1.5, colors='gray', linestyles='-', linewidth=1., alpha=0.25)
     # --- orange area dashed lines ---
-    ax.vlines(2, -extremes*1.5, extremes*1.5, colors='orange', linestyles='-.', linewidth=1.)
-    ax.hlines(2, -extremes*1.5, extremes*1.5, colors='orange', linestyles='-.', linewidth=1.)
-    ax.vlines(-2, -extremes*1.5, extremes*1.5, colors='orange', linestyles='-.', linewidth=1.)
-    ax.hlines(-2, -extremes*1.5, extremes*1.5, colors='orange', linestyles='-.', linewidth=1.)
-    ax.fill_between([-2, 2], -2, 2, color='orange', alpha=0.2, zorder=0)
+    if guarino_style:
+        orange_line_x=5
+    else:
+        orange_line_x=2
+    ax.vlines(orange_line_x, -extremes*1.5, extremes*1.5, colors='orange', linestyles='-.', linewidth=1.)
+    ax.hlines(orange_line_x, -extremes*1.5, extremes*1.5, colors='orange', linestyles='-.', linewidth=1.)
+    ax.vlines(-orange_line_x, -extremes*1.5, extremes*1.5, colors='orange', linestyles='-.', linewidth=1.)
+    ax.hlines(-orange_line_x, -extremes*1.5, extremes*1.5, colors='orange', linestyles='-.', linewidth=1.)
+    ax.fill_between([-orange_line_x, orange_line_x], -orange_line_x, orange_line_x, color='orange', alpha=0.2, zorder=0)
     # --- the plot ---
     ax.scatter(x_points, y_points, alpha=0.5, color="#5e828c", zorder=2, label='same conclusion')
     ax.scatter(red_x_points, red_y_points, color="#af2212", edgecolor='darkred', linewidth=0.5, s=49, zorder=3, label='conflicting conclusion')
